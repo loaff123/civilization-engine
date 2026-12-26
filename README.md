@@ -1,5 +1,7 @@
 # Civilization Engine · Four histories
 
+[Open Civilization Engine · 在线体验](https://loaff123.github.io/civilization-engine/)
+
 **English** · Choose a household tile. Four histories share the same city until month 24. Change the loan rate to 1% to erase its difference from baseline. Restore 3%, then press **Inspect first difference**. At month 44 inspect the first different posting and the paired balance-sheet legs. Select a metric and a month on any chart. The household, firm, bank and government filters reveal the underlying journal. A colored tile represents a household. Underlining means no lease. A number of cents represents an integer amount. Use Space to play or pause, arrow keys to step and R to reset when outside controls. Reset cancels the current worker.
 
 Live mode uses 20 households for 60 post-branch months and the very same accounting code as the offline experiment. The separate report covers 500 households and twenty post-branch years. These are synthetic experiments. The observed firm collapse is an important model limitation. See [results and failure analysis](REPORT.md), [assumptions and background](MODEL.md) and [rights](NOTICE.txt).
