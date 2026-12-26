@@ -1,0 +1,435 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Civilization Engine · Four histories</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3ede1;color:#242e2c;font:16px/1.45 Arial,sans-serif}
+main{width:min(1300px,95%);margin:0 auto;padding:12px 0 30px}h1,h2,h3,p{margin:0}h1{font:700 29px Georgia,serif}
+.row,.bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}header{padding:6px 0 13px;border-bottom:1px solid #a6aaa1}
+button,select,a{background:#fffaf1;color:inherit;border:1px solid #b9b9ae;padding:9px 12px;border-radius:5px;font:600 14px Arial,sans-serif;cursor:pointer;text-decoration:none;min-height:40px;margin:2px}
+button:hover,a:hover{border-color:#111}button[aria-pressed=true],#play{color:#fff;background:#203731}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #cf602f;outline-offset:1px}
+small,output,.mono{font:600 13px/1.5 monospace}.bar{margin:12px 0}
+#worlds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}
+article,section{border:1px solid #d4ccbb;border-radius:10px;background:#fffcf6;padding:15px;min-width:0}
+article{border-top:5px solid var(--color)}article.active{outline:2px solid var(--color)}
+article button{padding:6px 9px}article strong{font-size:23px}
+.map{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:12px 0}
+.map button{margin:0;padding:0;font:600 13px monospace;min-height:32px;border:0;background:#dae5df}
+.map .idle{background:#f2c4a6;color:#643214}.map .bare{text-decoration:underline}
+.map button[aria-pressed=true]{color:#192825;box-shadow:inset 0 0 0 3px #172921}
+.chart{width:100%;height:76px;cursor:crosshair}#timeline{width:100%;accent-color:#a54413}
+#ledger{max-height:275px;overflow:auto;margin:10px 0}#ledger button{width:99%;display:block;text-align:left;margin:3px 0;font:14px monospace}
+.lower{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+#note,#first,#truth{margin:8px 0}#detail{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;background:#203731;color:#ebf0da;border-radius:6px;padding:12px;font:14px/1.5 monospace}
+footer{margin-top:12px}label{margin-right:8px;display:inline-block}#status{color:#7e360c}#headline{font:700 25px Georgia,serif}
+@media(max-width:970px){#worlds{grid-template-columns:1fr 1fr}.lower{grid-template-columns:1fr}}
+@media(max-width:550px){h1{font-size:21px}#headline{font-size:19px}#worlds{gap:7px}article{padding:8px}article strong{font-size:17px}article button{padding:5px}article .mono{font-size:12px}.map{gap:2px}.map button{font-size:10px;min-height:26px}.chart{height:56px}#worlds h3{font-size:15px}article .row{align-items:start}select{max-width:175px}button,select,a{font-size:13px;padding:7px}}
+</style>
+<body><main><header class="row"><h1>Civilization Engine</h1><div><button id="reset"></button><button id="lang"></button></div></header>
+<div class="bar"><div><small id="status" aria-live="polite"></small><h2 id="headline"></h2></div>
+<div><label><span id="policy"></span> <select id="rate"></select></label><label><span id="metric"></span> <select id="series"></select></label></div></div>
+<div id="worlds"></div>
+<div id="note"></div>
+<div class="row"><div><button id="play"></button><button id="back">-1</button><button id="forward">+1</button></div>
+<output id="time"></output><label><span id="family"></span> <select id="household"></select></label></div>
+<input id="timeline" type="range" min="0" max="59" value="19">
+<div class="lower"><section><div class="row"><h3 id="journal"></h3><select id="party"></select></div><p id="basis"></p><div id="ledger"></div><a id="save" download="city-month.json"></a></section>
+<section><h3 id="origin"></h3><p id="first"></p><button id="jump"></button><pre id="detail"></pre></section></div>
+<footer><small id="truth"></small></footer></main>
+<script id="engine" type="text/plain">// Assets, liabilities and net worth have positive normal balances.
+// Goods are counted in units, houses and unfinished dwellings in lots.
+const blank=()=>({cash:0,goods:0,homes:0,build:0,loans:0,owed:0,deposits:0,equity:0});
+class Book{
+ constructor(snapshot={balances:{},serial:0,month:0}){
+  this.s=structuredClone(snapshot);this.log=[];
+ }
+ open(id){
+  if(Object.hasOwn(this.s.balances,id))throw Error('duplicate account');
+  this.s.balances[id]=blank();
+ }
+ get(id){return this.s.balances[id]}
+ post(type,from,to,n,qty=0){
+  if(!(n>0&&Number.isSafeInteger(n)&&Number.isSafeInteger(qty)&&qty>=0))throw Error('amount');
+  const entry=(owner,delta)=>[owner,delta];
+  const both=(a,b)=>[entry(from,a),entry(to,b)];
+  let lines;
+  switch(type){
+   case 'loan':lines=both({loans:n,deposits:n},{cash:n,owed:n});break;
+   case 'principal':lines=both({cash:-n,owed:-n},{loans:-n,deposits:-n});break;
+   case 'interest':lines=both({cash:-n,equity:-n},{deposits:-n,equity:n});break;
+   case 'bankDividend':lines=both({deposits:n,equity:-n},{cash:n,equity:n});break;
+   case 'writeoff':lines=both({loans:-n,equity:-n},{owed:-n,equity:n});break;
+   case 'build':lines=both({cash:-n,build:qty},{cash:n,equity:n});break;
+   case 'deliver':lines=[entry(from,{build:-qty,homes:qty})];break;
+   case 'endowHomes':lines=[entry(from,{homes:qty,equity:n})];break;
+   case 'produce':case 'endowGoods':lines=[entry(from,{goods:qty,equity:n})];break;
+   case 'scrap':lines=[entry(from,{goods:-qty,equity:-n})];break;
+   case 'consume':lines=both({cash:-n,equity:-n},{cash:n,goods:-qty,equity:n-100*qty});break;
+   case 'endowCash':case 'wage':case 'tax':case 'benefit':case 'rent':case 'dividend':
+    lines=both({cash:-n,equity:-n},{cash:n,equity:n});break;
+   default:throw Error('posting type');
+  }
+  for(const [id,delta] of lines){
+   const a=this.get(id);
+   for(const key in delta)a[key]+=delta[key];
+  }
+  const e={id:++this.s.serial,m:this.s.month,type,from,to,n,qty,lines};
+  this.log.push(e);return e;
+ }
+}
+
+// No imports. Decode postings from the journal using an independent full balance vector.
+const names=['cash','goods','homes','build','loans','owed','deposits','equity'];
+const requireAt=(v,e,msg)=>{if(!v)throw Error('event '+e.id+' '+msg)};
+class Audit{
+ constructor(ids){
+  this.id=0;this.month=0;this.stock=0;this.units=0;this.work=0;
+  this.b=Object.fromEntries(ids.map(id=>[id,Array(8).fill(0)]));
+ }
+ apply(e){
+  const {id,m,from:a,to:b,type:t,n,qty:q,lines}=e;
+  requireAt(id===this.id+1&&Number.isSafeInteger(m)&&m>=this.month,e,'journal order');
+  requireAt(Number.isSafeInteger(n)&&n>0&&Number.isSafeInteger(q)&&q>=0,e,'amount');
+  const internal=['deliver','produce','endowHomes','endowGoods','scrap'].includes(t);
+  requireAt(internal?a===b:a!==b,e,'counterparty');
+  requireAt(lines.length===(internal?1:2)&&lines[0][0]===a&&(internal||lines[1][0]===b),e,'missing leg');
+  const [d,r]=lines.map(([k,x])=>{
+   requireAt(Object.hasOwn(this.b,k)&&Object.keys(x).every(f=>names.includes(f)),e,'unknown account');
+   const v=names.map(f=>Object.hasOwn(x,f)?x[f]:0);
+   requireAt(v.every(Number.isSafeInteger),e,'fractional');
+   requireAt(v[0]+100*v[1]+18000*(v[2]+v[3])+v[4]===v[5]+v[6]+v[7],e,'unbalanced '+k);
+   return v;
+  });
+  const ck=x=>requireAt(x,e,'terms of '+t);
+  if(t==='loan')ck(a==='B'&&d[4]===n&&d[6]===n&&r[0]===n&&r[5]===n);
+  else if(t==='principal')ck(b==='B'&&d[0]===-n&&d[5]===-n&&r[4]===-n&&r[6]===-n);
+  else if(t==='interest')ck(b==='B'&&d[0]===-n&&r[6]===-n&&r[7]===n);
+  else if(t==='writeoff')ck(a==='B'&&d[4]===-n&&r[5]===-n&&d[7]===-n&&r[7]===n);
+  else if(t==='bankDividend')ck(a==='B'&&d[6]===n&&r[0]===n&&d[7]===-n);
+  else if(t==='endowHomes'){ck(n===q*18000&&d[2]===q);this.units+=q}
+  else if(t==='build'){ck(n===q*18000&&d[3]===q&&d[0]===-n&&r[0]===n);this.work+=q}
+  else if(t==='deliver'){ck(n===q*18000&&d[3]===-q&&d[2]===q);this.work-=q;this.units+=q}
+  else if(t==='produce'||t==='endowGoods'){ck(n===q*100&&d[1]===q);this.stock+=q}
+  else if(t==='scrap'){ck(n===q*100&&d[1]===-q);this.stock-=q}
+  else if(t==='consume'){ck(q*165===n&&d[0]===-n&&r[0]===n&&r[1]===-q);this.stock-=q}
+  else ck(['wage','tax','dividend','rent','benefit','endowCash'].includes(t)&&d[0]===-n&&r[0]===n&&d[7]===-n&&r[7]===n);
+  const add=(k,v)=>{
+   const bal=this.b[k];
+   for(let i=0;i<8;i++){
+    const next=bal[i]+v[i];
+    requireAt(Number.isSafeInteger(next)&&(i===7||next>=0),e,'invalid balance '+k);
+    bal[i]=next;
+   }
+  };
+  add(a,d);if(!internal)add(b,r);
+  this.month=m;this.id=id;
+ }
+ reconcile(state){
+  const totals=Array(8).fill(0),e={id:this.id};
+  requireAt(this.id===state.serial&&Object.keys(state.balances).length===Object.keys(this.b).length,e,'book size');
+  for(const [k,v] of Object.entries(this.b)){
+   for(let i=0;i<8;i++){
+    requireAt(v[i]===state.balances[k][names[i]],e,'book mismatch '+k);
+    totals[i]+=v[i];
+   }
+   requireAt(v[0]+100*v[1]+18000*(v[2]+v[3])+v[4]===v[5]+v[6]+v[7],e,'balance sheet '+k);
+  }
+  requireAt(totals[0]===totals[6]&&totals[4]===totals[5],e,'financial clearing');
+  requireAt(totals[1]===this.stock&&totals[2]===this.units&&totals[3]===this.work,e,'physical stock');
+  return totals;
+ }
+ ingest(log,state){for(const e of log)this.apply(e);return this.reconcile(state)}
+}
+
+
+
+const ids=(n,s)=>Array.from({length:n},(_,i)=>s+i);
+const fields=['jobs','output','defaults','constructed','rent','consumption'];
+function ticket(seed,m,i,kind){
+ let z=(Math.imul(seed,7919)^Math.imul(m,0x9e3779b1)^Math.imul(i+1,0x85ebca6b)^Math.imul(kind,0xc2b2ae35))>>>0;
+ z=Math.imul(z^(z>>>16),0x7feb352d);z=Math.imul(z^(z>>>15),0x846ca68b);
+ return (z^(z>>>16))>>>0;
+}
+function start(n=20,seed=42){
+ if(!Number.isSafeInteger(n)||n<2||n>10000)throw Error('households');
+ const h=ids(n,'H'),f=ids(Math.ceil(n/50),'F');
+ const b=new Book();
+ for(const id of ['B','G','L',...h,...f])b.open(id);
+ const initial=n*(16000+50000+10000)+6000*Math.floor(n/f.length)*f.length;
+ b.post('loan','B','G',initial);
+ for(const id of h)b.post('endowCash','G',id,16000);
+ for(const id of f){b.post('endowCash','G',id,6000*Math.floor(n/f.length));b.post('endowGoods',id,id,Math.floor(n/f.length)*300,Math.floor(n/f.length)*3)}
+ b.post('endowCash','G','L',10000*n);
+ b.post('endowHomes','L','L',18000*Math.floor(n*92/100),Math.floor(n*92/100));
+ const audit=new Audit(Object.keys(b.s.balances));audit.ingest(b.log,b.s);
+ return {b,audit,h,f,seed,arrears:{},dead:[],due:{},base:0,opening:b.log};
+}
+function snapshot(c){
+ const {b,audit,opening,...rest}=c;
+ return structuredClone({book:b.s,verified:{...audit},...rest});
+}
+function restore(s){
+ const {book,verified,...rest}=structuredClone(s);
+ const b=new Book(book),audit=Object.assign(new Audit([]),verified);
+ audit.reconcile(b.s);
+ return {b,audit,...rest};
+}
+function month(c,policy='base',options={}){
+ const {b,audit,h,f,seed}=c,n=h.length,m=++b.s.month;
+ b.log=[];
+ const get=k=>b.get(k);
+ const post=(...x)=>b.post(...x);
+ const live=f.filter(k=>!c.dead.includes(k));
+ const rank=kind=>h.map((id,i)=>[ticket(seed,m,i,kind),id]).sort((a,b)=>a[0]-b[0]).map(z=>z[1]);
+ const a=Object.fromEntries(fields.map(k=>[k,0]));
+ const jobs={},rent={},income=Object.fromEntries(h.map(k=>[k,0])),homes={};
+ const rate=policy==='rate'?options.rate??3:1;
+ const output=policy==='productivity'?11:9;
+ const price=(units)=>Math.max(280,480+Math.floor((n-units)*700/n));
+ if(c.due[m]){
+  const q=c.due[m];post('deliver','G','G',q*18000,q);delete c.due[m];a.constructed+=q;
+ }
+ const units=get('G').homes+get('L').homes;
+ const cost=price(units);
+ if(!c.base)c.base=8*165+cost;
+ const build=Math.min(Math.ceil(n/50),Math.ceil(n*1.08)-units-get('G').build,Math.floor(get('G').cash/18000));
+ if(policy==='housing'&&build>0){
+  const workers=rank(9);
+  for(let i=0;i<build;i++){post('build','G',workers[i],18000,1);income[workers[i]]+=18000}
+  c.due[m+3]=build;
+ }
+ const seekers=rank(1);
+ for(const id of live){
+  const firm=get(id),market=Math.floor(n/live.length);
+  const desired=market*(10+ticket(seed,m,+id.slice(1),3)%5);
+  const count=options.shutdown?0:Math.min(Math.ceil(n/live.length),n-a.jobs,Math.max(0,Math.ceil((desired-firm.goods)/output)));
+  for(let j=0;j<count;j++){
+   if(firm.cash<1600){
+    const loan=1600-firm.cash;if(firm.owed+loan>market*12000)break;
+    post('loan','B',id,loan);
+   }
+   const k=seekers[a.jobs++];jobs[k]=id;
+   post('wage',id,k,1600);post('tax',k,'G',160);income[k]+=1440;
+   post('produce',id,id,100*output,output);a.output+=output;
+  }
+ }
+ for(const k of seekers)if(!jobs[k]&&get('G').cash>=800){post('benefit','G',k,800);income[k]+=800}
+ const tenants=rank(2);let occupied=0;
+ for(const k of tenants){
+  if(occupied>=units)break;
+  const bank=get(k),short=cost-bank.cash;
+  if(short>0&&bank.owed+short<=8000)post('loan','B',k,short);
+  if(bank.cash<cost)continue;
+  const owner=occupied<get('L').homes?'L':'G';
+  post('rent',k,owner,cost);rent[k]=cost;homes[k]=[owner,occupied++];a.rent+=cost;
+ }
+ let cursor=0;
+ for(const k of rank(4)){
+  let need=Math.min(8,Math.floor(get(k).cash/165));
+  while(need&&cursor<live.length){
+   const seller=live[cursor],q=Math.min(need,get(seller).goods);
+   if(q){post('consume',k,seller,165*q,q);need-=q;a.consumption+=q}
+   if(get(seller).goods===0)cursor++;
+  }
+ }
+ for(const k of [...h,...live]){
+  const acc=get(k);if(!acc.owed)continue;
+  const interest=Math.ceil(acc.owed*rate/100);
+  if(acc.cash>=interest){
+   post('interest',k,'B',interest);c.arrears[k]=0;
+   const principal=Math.min(acc.owed,Math.floor(acc.cash/10));
+   if(principal)post('principal',k,'B',principal);
+  }else{
+   c.arrears[k]=(c.arrears[k]||0)+1;
+   if(c.arrears[k]===3){
+    const isFirm=k.startsWith('F');
+    if(isFirm&&acc.cash)post('principal',k,'B',Math.min(acc.owed,acc.cash));
+    if(acc.owed)post('writeoff','B',k,acc.owed);
+    if(isFirm){
+     if(acc.goods)post('scrap',k,k,100*acc.goods,acc.goods);
+     c.dead.push(k);
+    }
+    c.arrears[k]=0;a.defaults++;
+   }
+  }
+ }
+ function distribute(id,total){
+  if(total<=0)return;
+  const order=rank(id==='L'?6:7);
+  for(let i=0;i<n;i++){
+   const cents=Math.floor(total/n)+(i<total%n?1:0);
+   if(cents){post(id==='B'?'bankDividend':'dividend',id,order[i],cents);income[order[i]]+=cents}
+  }
+ }
+ distribute('L',Math.floor(Math.max(0,get('L').cash-n*10000)*.8));
+ distribute('B',Math.floor(Math.max(0,get('B').equity)/2));
+ const totals=audit.ingest(b.log,b.s);
+ if(Object.values(c.due).reduce((x,y)=>x+y,0)!==get('G').build)throw Error('construction queue');
+ const wealth=h.map(k=>get(k).equity).sort((x,y)=>x-y);
+ const hh=h.map(k=>({id:k,employer:jobs[k]??null,unit:homes[k]??null,rent:rent[k]||0,income:income[k],cash:get(k).cash,debt:get(k).owed}));
+ const paid=hh.filter(x=>x.rent&&x.income);
+ return {m,...a,rate,outputPerJob:output,price:cost,unemployment:1-a.jobs/n,vacancy:(units-occupied)/units,
+  noHome:n-occupied,noIncome:hh.filter(x=>!x.income).length,units,inventory:totals[1],deposits:totals[0],
+  rentBurden:paid.length?paid.reduce((s,x)=>s+x.rent/x.income,0)/paid.length:null,wealth:[.1,.5,.9].map(p=>wealth[Math.floor(p*(n-1))]),
+  cpi:100*(8*165+cost)/c.base,hh};
+}
+function common(n,seed,months=24){
+ const c=start(n,seed);for(let i=0;i<months;i++)month(c);return snapshot(c);
+}
+const worlds=['base','rate','housing','productivity'];
+
+if(!Object.hasOwn)Object.hasOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const structuredClone=x=>JSON.parse(JSON.stringify(x));
+onmessage=({data})=>{
+ try{
+  const {seed,rate}=data;
+  if(!Number.isInteger(rate)||rate<1||rate>5)throw Error('rate');
+  const s=common(20,seed),out={},first={};
+  for(const p of worlds){
+   const c=restore(s);out[p]=[];
+   for(let i=0;i<60;i++){
+    const stats=month(c,p,{rate});
+    const entries=c.b.log;
+    out[p].push({stats,entries,accounts:c.b.s.balances?structuredClone(c.b.s.balances):{}});
+    if(p!=='base'&&!first[p]){
+      const ref=out.base[i].entries;
+      for(let j=0;j<Math.max(ref.length,entries.length);j++){
+       if(JSON.stringify(ref[j])!==JSON.stringify(entries[j])){
+        first[p]={i,base:ref[j],other:entries[j]};break;
+       }
+      }
+    }
+   }
+  }
+  postMessage({out,first,seed,rate});
+ }catch(e){postMessage({error:String(e)})}
+};
+</script><script>const $=id=>document.getElementById(id),text=(k,s)=>$(k).textContent=s;
+const src=URL.createObjectURL(new Blob([$('engine').textContent],{type:'text/javascript'}));
+const colors=['#1e6757','#a24921','#4e558a','#836307'];
+const names={base:['Baseline','基线'],rate:['Loan rate','贷款利率'],housing:['More homes','增加住房'],productivity:['Productivity','生产率']};
+const metrics={cash:['Cash ¢','存款 ¢'],debt:['Debt ¢','负债 ¢'],rent:['Rent ¢','租金 ¢'],income:['Income ¢','收入 ¢'],jobs:['Jobs','就业人数'],output:['Output · units','实际产出 · 件'],unemployment:['Unemployed %','失业率 %'],vacancy:['Vacancy %','空置率 %'],rentBurden:['Rent / income %','租金收入比 %'],defaults:['Defaults','违约数'],units:['Dwellings','住房数'],median:['Median wealth ¢','财富中位 ¢'],cpi:['Price index','价格指数']};
+const labels={loan:'贷款',principal:'还本',interest:'付息',bankDividend:'银行分红',writeoff:'坏账核销',build:'在建住房',deliver:'住宅完工',produce:'生产',scrap:'报废',consume:'消费',wage:'工资',tax:'税收',benefit:'转移支付',rent:'租金',dividend:'分红'};
+let zh=false,data=null,p='rate',t=19,h=0,metric='cash',filter='H0',worker=null,timer=null,download=null,busy=false;
+const tr=(a,b)=>zh?b:a,world=k=>tr(...names[k]),number=x=>x==null?'—':Number.isInteger(x)?x.toLocaleString('en-US'):x.toFixed(1);
+function value(s){
+ const r=s.hh[h];
+ if(metric==='rent')return r.rent;
+ if(metric==='median')return s.wealth[1];
+ if(['unemployment','vacancy','rentBurden'].includes(metric))return s[metric]===null?null:s[metric]*100;
+ return Object.prototype.hasOwnProperty.call(r,metric)?r[metric]:s[metric];
+}
+function options(id,pairs,selected){
+ const o=$(id);o.textContent='';
+ for(const [k,n] of pairs)o.add(new Option(n,k));o.value=selected;
+}
+function stop(){clearInterval(timer);timer=null}
+function launch(rate){
+ stop();if(worker)worker.terminate();
+ busy=true;data=null;$('worlds').textContent='';$('ledger').textContent='';$('detail').textContent='';$('first').textContent='';$('save').removeAttribute('href');
+ text('status',tr('Auditing four ledgers…','正在核对四套账本…'));$('play').disabled=true;
+ worker=new Worker(src);worker.onerror=e=>text('status',e.message);
+ worker.onmessage=({data:d})=>{
+  if(d.error){text('status',d.error);return}
+  data=d;busy=false;$('play').disabled=false;render();
+ };
+ worker.postMessage({seed:541,rate});
+}
+function draw(canvas,values,range,col){
+ const c=canvas.getContext('2d');c.clearRect(0,0,520,144);const [lo,hi]=range;
+ c.strokeStyle=col;c.lineWidth=4;c.beginPath();let gap=true;
+ values.forEach((v,i)=>{if(v===null){gap=true;return}
+  const x=5+510*i/59,y=130-115*(v-lo)/Math.max(.001,hi-lo);
+  if(gap)c.moveTo(x,y);else c.lineTo(x,y);gap=false;
+ });c.stroke();c.strokeStyle='#202e2b';c.lineWidth=2;c.beginPath();c.moveTo(5+510*t/59,0);c.lineTo(5+510*t/59,143);c.stroke();
+}
+function summary(e){
+ return e?'#'+e.id+' '+e.from+' → '+e.to+'  '+(zh?labels[e.type]:e.type)+'  '+number(e.n)+' ¢':tr('no posting','无对应分录');
+}
+function render(){
+ if(!data)return;
+ document.documentElement.lang=zh?'zh-CN':'en';
+ const labelsUI={reset:['Reset','重置'],lang:['简中','English'],policy:['Loan rate / mo','月利率'],metric:['Track','跟踪'],family:['Household','家庭'],save:['Save month','保存当月记录'],jump:['Inspect first difference','查看最早分歧'],origin:['First different posting','首笔不同分录'],note:['Select a household tile, then a point on a chart. Green = working, peach = jobless, underline = no lease. Amounts in cents.','点选家庭和图表上的月份。绿色表示就业，橙色表示失业，下划线表示没有租到住房。金额单位为分。']};
+ for(const id in labelsUI)text(id,tr(...labelsUI[id]));
+ text('status',tr('LIVE MODEL · 20 HOUSEHOLDS · SEED 541 · V3','实时缩小模拟 · 20 户 · 种子 541 · V3'));
+ text('headline',tr('One household, four histories','同一户家庭的四条历史')+'  /  H'+h);
+ text('time',tr('Month ','第 ')+(t+25)+tr(' · branch +',' 月 · 分叉后 +')+(t+1));
+ text('play',timer?tr('Pause','暂停'):tr('Play','播放'));
+ text('truth',tr('Months 1–24 shared. 8 goods and one lease form the price basket, month 1 = 100. Simulation only. Offline study in report · 500 households × 240 months × 10 seeds.','前 24 个月为共同历史。价格指数采用 8 件消费品与 1 套租房，首月为 100。仅为模拟。报告另列离线实验，500 户 × 240 月 × 10 组种子。'));
+ $('timeline').value=t;$('timeline').setAttribute('aria-label',tr('Month after split','分叉后月份'));
+ options('series',Object.keys(metrics).map(k=>[k,tr(...metrics[k])]),metric);
+ const root=$('worlds');root.textContent='';
+ const series=Object.keys(names).map(k=>data.out[k].map(x=>value(x.stats))),all=series.flat().filter(x=>x!==null),range=[Math.min(...all),Math.max(...all)];
+ Object.keys(names).forEach((k,i)=>{
+  const el=document.createElement('article');el.style.setProperty('--color',colors[i]);
+  const s=data.out[k][t].stats,r=s.hh[h];
+  if(k===p)el.className='active';
+  el.innerHTML='<div class="row"><h3>'+world(k)+'</h3><button aria-pressed="'+(p===k)+'">'+tr('Ledger','账本')+'</button></div><small>'+tr(...metrics[metric])+'</small><br><strong>'+number(value(s))+'</strong><canvas class="chart" width="520" height="144" role="img"></canvas><div class="map"></div><div class="mono"></div>';
+  el.querySelector('button').onclick=()=>{stop();p=k;render()};
+  const chart=el.querySelector('canvas');chart.setAttribute('aria-label',world(k)+' '+tr(...metrics[metric]));
+  chart.onclick=e=>{stop();p=k;t=Math.max(0,Math.min(59,Math.round(e.offsetX/chart.clientWidth*59)));render()};
+  draw(chart,series[i],range,colors[i]);
+  for(const x of s.hh){
+   const btn=document.createElement('button');btn.textContent=x.id;
+   btn.setAttribute('aria-pressed',String(x.id==='H'+h));
+   btn.setAttribute('aria-label',x.id+' '+(x.employer||tr('jobless','失业'))+' '+(x.unit?x.unit.join(' '):tr('no lease','无租约')));
+   btn.className=(x.employer?'':'idle')+(x.unit?'':' bare');
+   btn.onclick=()=>{stop();p=k;h=+x.id.slice(1);filter=x.id;render()};
+   el.querySelector('.map').append(btn);
+  }
+  const who=r.employer||tr('Jobless','失业');
+  const line=el.querySelector('.mono');line.style.whiteSpace='pre-line';
+  line.textContent='H'+h+' · '+who+'\n'+tr('Rent ','租金 ')+r.rent+' ¢\n'+tr('Cash ','存款 ')+r.cash+' ¢\n'+tr('Debt ','贷款 ')+r.debt+' ¢';
+  root.append(el);
+ });
+ $('household').value=h;
+ const m=data.out[p][t],e=data.first[p];
+ text('journal',world(p)+'  /  '+tr('Month ','月份 ')+m.stats.m);
+ const parties=Object.keys(m.accounts);
+ const opts=[['*',tr('All entries','全部分录')],['firms',tr('Firms','企业部门')],['people',tr('Households','居民部门')],...parties.map(k=>[k,k])];
+ options('party',opts,filter);$('party').setAttribute('aria-label',tr('Filter ledger','筛选账本'));
+ const rows=m.entries.filter(e=>filter==='*'||e.lines.some(([id])=>id===filter||filter==='firms'&&id.startsWith('F')||filter==='people'&&id.startsWith('H')));
+ const log=$('ledger');log.textContent='';
+ const stats=m.stats,r=stats.hh[h],w=stats.wealth;
+ const msg={
+ jobs:tr('Wage recipients','工资领取人数')+' '+stats.jobs,
+ output:stats.jobs+' × '+stats.outputPerJob+' = '+stats.output,
+ vacancy:(stats.units-stats.hh.length+stats.noHome)+' / '+stats.units,
+ unemployment:(20-stats.jobs)+' / 20',
+ median:tr('Wealth P10 / P50 / P90','财富 P10 / P50 / P90')+'  '+w.join(' / ')+' ¢',
+ units:'L '+m.accounts.L.homes+' + G '+m.accounts.G.homes+' · '+tr('in progress ','在建 ')+m.accounts.G.build,
+ rentBurden:tr('Average tenant ratio. Excluded zero incomes or no lease ','租户个人比率的平均值。未纳入零收入或无租约户 ')+stats.hh.filter(x=>!x.income||!x.rent).length,
+ cpi:'100 × (8 × 165 + '+stats.price+') / 1870',
+ defaults:tr('Look for writeoff entries','查看坏账核销分录')+' · '+stats.defaults
+ };
+ text('basis',msg[metric]||r.id+' · '+tr('Income ','收入 ')+r.income+' ¢ · '+tr('Net worth ','净资产 ')+(r.cash-r.debt)+' ¢');
+ const show=e=>text('detail',e?summary(e)+'\n'+JSON.stringify({qty:e.qty,postings:e.lines},null,2):tr('No matching entries.','无匹配分录。'));
+ for(const entry of rows){
+  const b=document.createElement('button');b.textContent=summary(entry);
+  b.onclick=()=>{if(timer){stop();text('play',tr('Play','播放'))}show(entry)};log.append(b);
+ }
+ show(rows[0]);
+ $('jump').disabled=!e;
+ text('first',e?tr('Month ','月份 ')+(e.i+25)+' · '+world('base')+' '+summary(e.base)+' / '+world(p)+' '+summary(e.other):tr('No difference from baseline in this window.','本窗口内与基线没有差异。'));
+ if(download)URL.revokeObjectURL(download);
+ $('save').href=download=URL.createObjectURL(new Blob([JSON.stringify({seed:data.seed,policy:p,rate:data.rate,month:m,first:e})],{type:'application/json'}));
+}
+function reset(){p='rate';h=0;filter='H0';metric='cash';t=19;$('rate').value=3;launch(3)}
+options('rate',[1,2,3,4,5].map(x=>[x,x+'%']),3);options('household',Array.from({length:20},(_,i)=>[i,'H'+i]),0);
+$('series').onchange=()=>{stop();metric=$('series').value;filter=['cash','debt','rent','income'].includes(metric)?'H'+h:'*';render()};
+$('household').onchange=()=>{stop();h=+$('household').value;filter='H'+h;render()};
+$('party').onchange=()=>{stop();filter=$('party').value;render()};
+$('rate').onchange=()=>{p='rate';launch(+$('rate').value)};
+$('jump').onclick=()=>{if(!data||!data.first[p])return;stop();t=data.first[p].i;filter='*';render();const x=data.first[p].other;if(x){const b=[...$('ledger').children].find(b=>b.textContent===summary(x));if(b){b.click();$('ledger').scrollTop=b.offsetTop-$('ledger').firstChild.offsetTop}}};
+$('lang').onclick=()=>{zh=!zh;render()};$('reset').onclick=reset;
+$('timeline').oninput=()=>{stop();t=+$('timeline').value;render()};
+$('play').onclick=()=>{if(!data)return;if(timer)stop();else{if(t===59)t=0;timer=setInterval(()=>{if(++t===59)stop();render()},460)}render()};
+$('back').onclick=()=>{stop();t=Math.max(0,t-1);render()};$('forward').onclick=()=>{stop();t=Math.min(59,t+1);render()};
+window.addEventListener('keydown',e=>{
+ if(['BUTTON','INPUT','SELECT','A'].includes(e.target.tagName))return;
+ if(e.code==='Space'){e.preventDefault();$('play').click()}
+ if(e.key==='ArrowRight')$('forward').click();
+ if(e.key==='ArrowLeft')$('back').click();
+ if(e.key==='r')reset();
+});
+reset();
+</script></body></html>

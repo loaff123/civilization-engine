@@ -1,8 +1,0 @@
-__pycache__/
-dist/
-experiments/prior/
-experiments/runs/
-experiments/*.png
-experiments/*.log
-experiments/small.json
-experiments/trace.json
