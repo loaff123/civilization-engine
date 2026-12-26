@@ -1,0 +1,1 @@
+Original code and synthetic data. All rights reserved. User-installed Node and Python runtimes are separate. No outside assets bundled.

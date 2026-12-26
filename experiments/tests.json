@@ -1,0 +1,27 @@
+{
+  "checks": [
+    "opening",
+    "deposit creation",
+    "interest",
+    "principal",
+    "dividend",
+    "writeoff",
+    "wage tax benefit",
+    "housing delay",
+    "inventory",
+    "rent",
+    "duplicate detected",
+    "bad amount detected",
+    "compensating error detected",
+    "cross-book tamper",
+    "scarcity",
+    "shutdown",
+    "firm exit",
+    "identical shocks",
+    "zero effect",
+    "resume",
+    "integer rent & construction cost",
+    "four independent replays",
+    "no borrowers exposed within first 12 months"
+  ]
+}
